@@ -27,7 +27,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="GTA 6 CLIP STUDIO"
+                    android:text="GTA 6 REELS STUDIO"
                     android:textColor="#38BDF8"
                     android:textSize="20sp"
                     android:textStyle="bold" />
@@ -46,7 +46,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="14dp"
-                android:text="Ended Livestreams &amp; Local Videos • 5 x 30s • 720p 30fps + Blur"
+                android:text="9:16 Vertical Reels • AI Hype Moments • Hook Header • Media3 MP4"
                 android:textColor="#94A3B8"
                 android:textSize="12sp" />
 
@@ -111,6 +111,119 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- Reels Style Controls (Clip Length + Hook Header + 9:16 Mode) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                android:background="#1E293B"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="Clip Length (Default: 30s Viral)"
+                    android:textColor="#7DD3FC"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <RadioGroup
+                    android:id="@+id/rgClipDuration"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/rb20s"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="20s"
+                        android:textColor="#E2E8F0" />
+
+                    <RadioButton
+                        android:id="@+id/rb30s"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:checked="true"
+                        android:text="30s"
+                        android:textColor="#38BDF8"
+                        android:textStyle="bold" />
+
+                    <RadioButton
+                        android:id="@+id/rb60s"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="60s"
+                        android:textColor="#E2E8F0" />
+                </RadioGroup>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:text="Hook Title Header (Top Blue / Reels Banner)"
+                    android:textColor="#7DD3FC"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:orientation="horizontal"
+                    android:weightSum="2">
+
+                    <Button
+                        android:id="@+id/btnHookWaitForIt"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#1D4ED8"
+                        android:text="WAIT FOR IT!"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp" />
+
+                    <Button
+                        android:id="@+id/btnHookInsane"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#0369A1"
+                        android:text="GTA 6 INSANE!"
+                        android:textColor="#FFFFFF"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <EditText
+                    android:id="@+id/etHookHeader"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="#0F172A"
+                    android:hint="Custom Hook Header (e.g. WAIT FOR IT!)"
+                    android:paddingHorizontal="12dp"
+                    android:text="WAIT FOR IT!"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#64748B" />
+
+                <CheckBox
+                    android:id="@+id/cbVertical916"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="9:16 Vertical Reels Mode (720x1280 MP4)"
+                    android:textColor="#93C5FD"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <!-- YouTube Login Section -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -139,7 +252,7 @@
                     android:textColor="#FFFFFF" />
             </LinearLayout>
 
-            <!-- Mode 1: Ended YouTube Livestream -->
+            <!-- Mode 1: YouTube Link AI Hype Finder -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -152,7 +265,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="8dp"
-                    android:text="Mode 1: Ended YouTube Livestream (Background)"
+                    android:text="Mode 1: YouTube Video / Stream (AI Hype Finder)"
                     android:textColor="#7DD3FC"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -163,7 +276,7 @@
                     android:layout_height="50dp"
                     android:layout_marginBottom="10dp"
                     android:background="#0F172A"
-                    android:hint="Paste Ended YouTube Livestream Link"
+                    android:hint="Paste YouTube Video / Stream Link"
                     android:paddingHorizontal="12dp"
                     android:textColor="#FFFFFF"
                     android:textColorHint="#64748B" />
@@ -173,12 +286,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="50dp"
                     android:backgroundTint="#0284C7"
-                    android:text="Detect &amp; Clip 5 Moments (Livestream)"
+                    android:text="Find 5 Hype Moments (YouTube Link)"
                     android:textColor="#FFFFFF"
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Mode 2: Local Phone Video -->
+            <!-- Mode 2: Local Phone Video -> Real 9:16 MP4 Clips -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -191,7 +304,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="6dp"
-                    android:text="Mode 2: Local Phone Video (Background)"
+                    android:text="Mode 2: Local Video -> 5 MP4 Reels (Background)"
                     android:textColor="#86EFAC"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -219,7 +332,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="50dp"
                     android:backgroundTint="#0D9488"
-                    android:text="Detect &amp; Clip 5 Moments (Local Video)"
+                    android:text="Cut 5 Viral MP4 Clips (Local Video)"
                     android:textColor="#FFFFFF"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -236,7 +349,7 @@
                 android:textColor="#34D399"
                 android:textSize="12sp" />
 
-            <!-- 5 Generated Clips List -->
+            <!-- Generated Clips List -->
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvClips"
                 android:layout_width="match_parent"
