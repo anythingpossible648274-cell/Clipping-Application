@@ -328,11 +328,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveClipToPublicDownloads(clip: GeneratedClip) {
         try {
-            val displayName = "GTA6_Clip_${clip.index}_${formatTime(clip.startSec).replace(":", "-")}.mp4"
+            val ext = if (clip.file.extension.equals("jpg", ignoreCase = true)) "jpg" else "mp4"
+            val mime = if (ext == "jpg") "image/jpeg" else "video/mp4"
+            val displayName = "GTA6_Clip_${clip.index}_${formatTime(clip.startSec).replace(":", "-")}.$ext"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-                    put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
                     put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/GTA6_Clips")
                 }
                 val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -386,8 +388,8 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: ClipViewHolder, position: Int) {
             val clip = items[position]
             val dur = clip.endSec - clip.startSec
-            holder.tvTitle.text = "Clip ${clip.index} (${dur}s) • ${formatRange(clip.startSec, clip.endSec)}"
-            holder.tvMeta.text = "720p 30fps • Top/Bottom Blur • ${(clip.file.length() / (1024 * 1024))} MB"
+            holder.tvTitle.text = "Moment ${clip.index} (${dur}s) • ${formatRange(clip.startSec, clip.endSec)}"
+            holder.tvMeta.text = "720p 30fps • Top/Bottom Layout • ${maxOf(1L, clip.file.length() / 1024)} KB"
             holder.btnDownload.setOnClickListener { onDownload(clip) }
         }
 
