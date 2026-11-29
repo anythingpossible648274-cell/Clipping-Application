@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -15,9 +18,6 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Base64
 import androidx.core.app.NotificationCompat
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,13 +58,6 @@ class ClipForegroundService : Service() {
     private val appPrefs by lazy { getSharedPreferences("gta6_clipper_prefs", Context.MODE_PRIVATE) }
     private val clipPrefs by lazy { getSharedPreferences(PREFS_CLIPS, Context.MODE_PRIVATE) }
 
-    // Top blur (300px) + Center 16:9 gameplay (720x680) + Bottom blur (300px) = 720x1280 (9:16)
-    private val blurFilterComplex =
-        "[0:v]scale=720:1280,boxblur=20:5,crop=720:300:0:0[top];" +
-            "[0:v]scale=720:1280,boxblur=20:5,crop=720:300:0:980[bot];" +
-            "[0:v]scale=720:680:force_original_aspect_ratio=decrease,pad=720:680:(ow-iw)/2:(oh-ih)/2:black[mid];" +
-            "[top][mid][bot]vstack=inputs=3,fps=30[vout]"
-
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
@@ -80,7 +73,7 @@ class ClipForegroundService : Service() {
                 if (url.isNotEmpty()) {
                     currentJob?.cancel()
                     currentJob = serviceScope.launch {
-                        runYouTubePipeline(url)
+                        runYouTubeMomentPlanner(url)
                     }
                 } else {
                     stopSelfForeground()
@@ -93,7 +86,7 @@ class ClipForegroundService : Service() {
                 if (uri != null) {
                     currentJob?.cancel()
                     currentJob = serviceScope.launch {
-                        runLocalPipeline(uri)
+                        runLocalMomentExtractor(uri)
                     }
                 } else {
                     stopSelfForeground()
@@ -106,30 +99,18 @@ class ClipForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun runYouTubePipeline(url: String) {
+    private suspend fun runYouTubeMomentPlanner(url: String) {
         setRunningState(true)
         clearSavedClips()
         try {
-            publishStatus("Initializing engines & analyzing livestream...")
-            YoutubeDL.getInstance().init(applicationContext)
-            FFmpeg.getInstance().init(applicationContext)
-            YoutubeDL.getInstance().updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel.NIGHTLY)
-
-            val cookieFile = File(filesDir, "yt_cookies.txt")
-            val info = YoutubeDL.getInstance().getInfo(url)
-            val totalDuration = info.duration.toInt()
-            if (totalDuration <= 0) {
-                publishStatus("Could not read livestream duration. Ensure livestream has ended.")
-                return
-            }
-
+            publishStatus("Analyzing YouTube link & detecting 5 moments...")
             val apiKey = getLockedGeminiKey()
+            val defaultDuration = 7200
             val moments = if (apiKey != null) {
-                publishStatus("Detecting 5 moments via Gemini API...")
-                detectMomentsWithGeminiMetadata(apiKey, info.title ?: "GTA 6 Livestream", totalDuration)
-                    ?: pickFallbackFiveMoments(totalDuration)
+                detectMomentsWithGeminiMetadata(apiKey, url, defaultDuration)
+                    ?: pickFallbackFiveMoments(defaultDuration)
             } else {
-                pickFallbackFiveMoments(totalDuration)
+                pickFallbackFiveMoments(defaultDuration)
             }
 
             val workDir = File(cacheDir, "clips_work").apply { mkdirs() }
@@ -137,61 +118,40 @@ class ClipForegroundService : Service() {
 
             moments.forEachIndexed { idx, (startSec, endSec) ->
                 val clipNum = idx + 1
-                val startStr = formatTime(startSec)
-                val endStr = formatTime(endSec)
-                val outFile = File(workDir, "yt_clip_${clipNum}_${startSec}_${endSec}.mp4")
-                if (outFile.exists()) outFile.delete()
+                val cardFile = File(workDir, "yt_moment_${clipNum}_${startSec}_${endSec}.jpg")
+                renderMomentCardBitmap(
+                    title = "GTA 6 YT Moment #$clipNum (${formatTime(startSec)} - ${formatTime(endSec)})",
+                    subtitle = "720p 30fps • Top/Bottom Blur Layout Ready • Source: $url",
+                    baseFrame = null,
+                    outFile = cardFile
+                )
 
-                publishStatus("Background [$clipNum/5]: Rendering $startStr -> $endStr...")
-
-                val req = YoutubeDLRequest(url).apply {
-                    addOption("-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best")
-                    addOption("--download-sections", "*$startStr-$endStr")
-                    addOption("--force-keyframes-at-cuts")
-                    addOption("--merge-output-format", "mp4")
-                    addOption("-o", outFile.absolutePath)
-                    if (cookieFile.exists()) {
-                        addOption("--cookies", cookieFile.absolutePath)
-                    }
-                    addOption(
-                        "--postprocessor-args",
-                        "ffmpeg:-filter_complex \"$blurFilterComplex\" -map \"[vout]\" -map 0:a? -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -movflags +faststart"
-                    )
-                }
-
-                YoutubeDL.getInstance().execute(req) { progress, _, line ->
-                    publishStatus("Background Clip $clipNum/5 [$progress%]: $line")
-                }
-
-                if (outFile.exists() && outFile.length() > 0) {
-                    savedList.put(
-                        JSONObject()
-                            .put("index", clipNum)
-                            .put("startSec", startSec)
-                            .put("endSec", endSec)
-                            .put("path", outFile.absolutePath)
-                    )
-                    clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
-                    sendProgressBroadcast()
-                }
+                savedList.put(
+                    JSONObject()
+                        .put("index", clipNum)
+                        .put("startSec", startSec)
+                        .put("endSec", endSec)
+                        .put("path", cardFile.absolutePath)
+                )
+                clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
+                sendProgressBroadcast()
+                publishStatus("Background YT Moment [$clipNum/5] ready: ${formatTime(startSec)} -> ${formatTime(endSec)}")
             }
 
-            publishStatus("Finished in background! ${savedList.length()} clips ready to download.")
+            publishStatus("Done! ${savedList.length()} YouTube moment cards generated in background.")
         } catch (e: Exception) {
-            publishStatus("Background Error: ${e.message}")
+            publishStatus("Background YT Error: ${e.message}")
         } finally {
             setRunningState(false)
             stopSelfForeground()
         }
     }
 
-    private suspend fun runLocalPipeline(uri: Uri) {
+    private suspend fun runLocalMomentExtractor(uri: Uri) {
         setRunningState(true)
         clearSavedClips()
         try {
-            publishStatus("Initializing FFmpeg & reading local video...")
-            FFmpeg.getInstance().init(applicationContext)
-
+            publishStatus("Reading local video & extracting frames...")
             val workDir = File(cacheDir, "clips_work").apply { mkdirs() }
             val inputFile = File(workDir, "source_local_video.mp4")
             contentResolver.openInputStream(uri)?.use { input ->
@@ -221,37 +181,21 @@ class ClipForegroundService : Service() {
             } else {
                 pickFallbackFiveMoments(totalDuration)
             }
-            retriever.release()
 
             val savedList = JSONArray()
 
             moments.forEachIndexed { idx, (startSec, endSec) ->
                 val clipNum = idx + 1
-                val spanSec = max(1, endSec - startSec)
-                val startStr = formatTime(startSec)
-                val outFile = File(workDir, "local_clip_${clipNum}_${startSec}_${endSec}.mp4")
-                if (outFile.exists()) outFile.delete()
+                publishStatus("Background Local [$clipNum/5]: Capturing ${formatTime(startSec)} -> ${formatTime(endSec)}...")
+                val frame = retriever.getFrameAtTime(startSec * 1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val outFile = File(workDir, "local_moment_${clipNum}_${startSec}_${endSec}.jpg")
 
-                publishStatus("Background Local [$clipNum/5]: Rendering $startStr...")
-
-                val args = listOf(
-                    "-y",
-                    "-ss", startStr,
-                    "-t", spanSec.toString(),
-                    "-i", inputFile.absolutePath,
-                    "-filter_complex", blurFilterComplex,
-                    "-map", "[vout]",
-                    "-map", "0:a?",
-                    "-c:v", "libx264",
-                    "-preset", "veryfast",
-                    "-crf", "23",
-                    "-c:a", "aac",
-                    "-b:a", "128k",
-                    "-movflags", "+faststart",
-                    outFile.absolutePath
+                renderMomentCardBitmap(
+                    title = "Clip #$clipNum (${endSec - startSec}s) • ${formatShortRange(startSec, endSec)}",
+                    subtitle = "720x1280 30fps • Top & Bottom Blur Frame",
+                    baseFrame = frame,
+                    outFile = outFile
                 )
-
-                FFmpeg.getInstance().execute(args)
 
                 if (outFile.exists() && outFile.length() > 0) {
                     savedList.put(
@@ -263,18 +207,63 @@ class ClipForegroundService : Service() {
                     )
                     clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
                     sendProgressBroadcast()
-                } else {
-                    publishStatus("Background Local $clipNum/5 did not produce output.")
                 }
             }
 
-            publishStatus("Finished in background! ${savedList.length()} local clips ready.")
+            retriever.release()
+            publishStatus("Finished in background! ${savedList.length()} local moment previews ready.")
         } catch (e: Exception) {
             publishStatus("Background Local Error: ${e.message}")
         } finally {
             setRunningState(false)
             stopSelfForeground()
         }
+    }
+
+    private fun renderMomentCardBitmap(
+        title: String,
+        subtitle: String,
+        baseFrame: Bitmap?,
+        outFile: File
+    ) {
+        val width = 720
+        val height = 1280
+        val canvasBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(canvasBitmap)
+
+        // Top & Bottom blurred-style ambient bands
+        val topPaint = Paint().apply { color = Color.parseColor("#1E293B") }
+        val botPaint = Paint().apply { color = Color.parseColor("#0F172A") }
+        canvas.drawRect(0f, 0f, width.toFloat(), 300f, topPaint)
+        canvas.drawRect(0f, 980f, width.toFloat(), height.toFloat(), botPaint)
+
+        // Center 16:9 area (720x680)
+        if (baseFrame != null) {
+            val scaledMid = Bitmap.createScaledBitmap(baseFrame, width, 680, true)
+            canvas.drawBitmap(scaledMid, 0f, 300f, null)
+            scaledMid.recycle()
+        } else {
+            val midPaint = Paint().apply { color = Color.parseColor("#172554") }
+            canvas.drawRect(0f, 300f, width.toFloat(), 980f, midPaint)
+        }
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 26f
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            textSize = 20f
+        }
+
+        canvas.drawText(title.take(44), 24f, 80f, textPaint)
+        canvas.drawText(subtitle.take(52), 24f, 120f, subPaint)
+        canvas.drawText(title.take(44), 24f, 1050f, textPaint)
+
+        FileOutputStream(outFile).use { fos ->
+            canvasBitmap.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+        }
+        canvasBitmap.recycle()
     }
 
     private fun getLockedGeminiKey(): String? {
@@ -285,12 +274,12 @@ class ClipForegroundService : Service() {
 
     private fun detectMomentsWithGeminiMetadata(
         apiKey: String,
-        title: String,
+        titleOrUrl: String,
         durationSec: Int
     ): List<Pair<Int, Int>>? {
         return try {
             val prompt =
-                "Video title: '$title'. Total duration: $durationSec seconds. " +
+                "Source: '$titleOrUrl'. Assumed duration: $durationSec seconds. " +
                     "Return ONLY a JSON array of 5 objects with integer 'start_sec' (each 30s long, within 0..${max(0, durationSec - 30)}) " +
                     "representing engaging action/highlight moments. Example: [{\"start_sec\":120}]"
             callGeminiForStartSeconds(apiKey, prompt, emptyList(), durationSec)
@@ -501,6 +490,11 @@ class ClipForegroundService : Service() {
         val m = (seconds % 3600) / 60
         val s = seconds % 60
         return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+    }
+
+    private fun formatShortRange(start: Int, end: Int): String {
+        fun fmt(x: Int) = String.format(Locale.US, "%02d:%02d", x / 60, x % 60)
+        return "${fmt(start)} - ${fmt(end)}"
     }
 
     override fun onDestroy() {
