@@ -2,6 +2,7 @@ package com.naahnotmedude.gta6clipper
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
@@ -16,6 +17,7 @@ import android.provider.MediaStore
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -149,9 +151,11 @@ class MainActivity : AppCompatActivity() {
             etHookHeader.setText("GTA 6 INSANE!")
         }
 
-        clipAdapter = ClipAdapter(generatedClips) { clip ->
-            saveClipToPublicDownloads(clip)
-        }
+        clipAdapter = ClipAdapter(
+            items = generatedClips,
+            onPlay = { clip -> showClipPreviewDialog(clip) },
+            onDownload = { clip -> saveClipToPublicDownloads(clip) }
+        )
         rvClips.layoutManager = LinearLayoutManager(this)
         rvClips.adapter = clipAdapter
 
@@ -178,7 +182,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "YouTube video/stream link daalein", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            startBackgroundYouTubeMoments(url)
+            startBackgroundYouTubeClipping(url)
         }
 
         btnPickLocalVideo.setOnClickListener {
@@ -217,6 +221,58 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    private fun showClipPreviewDialog(clip: GeneratedClip) {
+        if (!clip.file.exists() || clip.file.length() == 0L) {
+            Toast.makeText(this, "Clip file not found.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0B1120.toInt())
+            setPadding(24, 24, 24, 24)
+        }
+
+        val header = TextView(this).apply {
+            text = "Reel #${clip.index} • ${clip.hookText}"
+            setTextColor(0xFF38BDF8.toInt())
+            textSize = 15f
+            setPadding(0, 0, 0, 16)
+        }
+
+        val videoView = VideoView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                920
+            )
+            setVideoURI(Uri.fromFile(clip.file))
+            setOnPreparedListener { mp ->
+                mp.isLooping = true
+                start()
+            }
+        }
+
+        val closeBtn = Button(this).apply {
+            text = "Close Preview"
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xFF334155.toInt())
+            setOnClickListener {
+                videoView.stopPlayback()
+                dialog.dismiss()
+            }
+        }
+
+        container.addView(header)
+        container.addView(videoView)
+        container.addView(closeBtn)
+
+        dialog.setContentView(container)
+        dialog.show()
+    }
+
     private fun getSelectedClipSeconds(): Int {
         return when (rgClipDuration.checkedRadioButtonId) {
             R.id.rb20s -> 20
@@ -229,7 +285,7 @@ class MainActivity : AppCompatActivity() {
         return etHookHeader.text.toString().trim().ifEmpty { "WAIT FOR IT!" }
     }
 
-    private fun startBackgroundYouTubeMoments(url: String) {
+    private fun startBackgroundYouTubeClipping(url: String) {
         val intent = Intent(this, ClipForegroundService::class.java).apply {
             action = ClipForegroundService.ACTION_START_YOUTUBE
             putExtra(ClipForegroundService.EXTRA_YT_URL, url)
@@ -242,7 +298,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             startService(intent)
         }
-        Toast.makeText(this, "AI hype moment finder background mein chal raha hai!", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "YouTube download & 9:16 MP4 clipping background mein shuru!", Toast.LENGTH_LONG).show()
     }
 
     private fun startBackgroundLocalMedia3(uri: Uri) {
@@ -364,13 +420,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveClipToPublicDownloads(clip: GeneratedClip) {
         try {
-            val ext = clip.file.extension.lowercase(Locale.US).ifEmpty { "mp4" }
-            val mime = if (ext == "txt") "text/plain" else "video/mp4"
-            val displayName = "GTA6_Reel_${clip.index}_${formatTime(clip.startSec).replace(":", "-")}.$ext"
+            val displayName = "GTA6_Reel_${clip.index}_${formatTime(clip.startSec).replace(":", "-")}.mp4"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
                     put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/GTA6_Clips")
                 }
                 val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -385,7 +439,7 @@ class MainActivity : AppCompatActivity() {
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "GTA6_Clips").apply { mkdirs() }
                 clip.file.copyTo(File(dir, displayName), overwrite = true)
             }
-            Toast.makeText(this, "Downloaded: $displayName", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Saved: $displayName", Toast.LENGTH_SHORT).show()
             log("Saved to Downloads/GTA6_Clips/$displayName")
         } catch (e: Exception) {
             Toast.makeText(this, "Save failed: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -407,12 +461,14 @@ class MainActivity : AppCompatActivity() {
 
     private class ClipAdapter(
         private val items: List<GeneratedClip>,
+        private val onPlay: (GeneratedClip) -> Unit,
         private val onDownload: (GeneratedClip) -> Unit
     ) : RecyclerView.Adapter<ClipAdapter.ClipViewHolder>() {
 
         class ClipViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             val tvTitle: TextView = view.findViewById(R.id.tvClipTitle)
             val tvMeta: TextView = view.findViewById(R.id.tvClipMeta)
+            val btnPlay: Button = view.findViewById(R.id.btnPlayClip)
             val btnDownload: Button = view.findViewById(R.id.btnDownloadClip)
         }
 
@@ -425,7 +481,8 @@ class MainActivity : AppCompatActivity() {
             val clip = items[position]
             val dur = clip.endSec - clip.startSec
             holder.tvTitle.text = "Reel ${clip.index} (${dur}s) • ${formatRange(clip.startSec, clip.endSec)}"
-            holder.tvMeta.text = "Hook: ${clip.hookText} • ${maxOf(1L, clip.file.length() / 1024)} KB"
+            holder.tvMeta.text = "Hook: ${clip.hookText} • ${maxOf(1L, clip.file.length() / (1024 * 1024))} MB"
+            holder.btnPlay.setOnClickListener { onPlay(clip) }
             holder.btnDownload.setOnClickListener { onDownload(clip) }
         }
 
