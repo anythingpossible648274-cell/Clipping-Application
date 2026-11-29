@@ -8,9 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -18,11 +15,22 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Base64
 import androidx.core.app.NotificationCompat
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -31,6 +39,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
 
@@ -43,6 +52,9 @@ class ClipForegroundService : Service() {
         const val ACTION_START_LOCAL = "com.naahnotmedude.gta6clipper.START_LOCAL"
         const val EXTRA_YT_URL = "extra_yt_url"
         const val EXTRA_LOCAL_URI = "extra_local_uri"
+        const val EXTRA_CLIP_SEC = "extra_clip_sec"
+        const val EXTRA_HOOK_TEXT = "extra_hook_text"
+        const val EXTRA_VERTICAL_916 = "extra_vertical_916"
         const val PREFS_CLIPS = "gta6_generated_clips_prefs"
         const val KEY_CLIPS_JSON = "clips_json"
         const val KEY_LAST_LOG = "last_log"
@@ -65,7 +77,11 @@ class ClipForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIF_ID, buildNotification("GTA 6 Clip Studio running in background..."))
+        startForeground(NOTIF_ID, buildNotification("GTA 6 Reels Studio running in background..."))
+
+        val clipSec = (intent?.getIntExtra(EXTRA_CLIP_SEC, 30) ?: 30).coerceIn(10, 120)
+        val hookText = intent?.getStringExtra(EXTRA_HOOK_TEXT)?.trim().orEmpty().ifEmpty { "WAIT FOR IT!" }
+        val vertical916 = intent?.getBooleanExtra(EXTRA_VERTICAL_916, true) ?: true
 
         when (intent?.action) {
             ACTION_START_YOUTUBE -> {
@@ -73,7 +89,7 @@ class ClipForegroundService : Service() {
                 if (url.isNotEmpty()) {
                     currentJob?.cancel()
                     currentJob = serviceScope.launch {
-                        runYouTubeMomentPlanner(url)
+                        runYouTubeHypeMoments(url, clipSec, hookText)
                     }
                 } else {
                     stopSelfForeground()
@@ -86,7 +102,7 @@ class ClipForegroundService : Service() {
                 if (uri != null) {
                     currentJob?.cancel()
                     currentJob = serviceScope.launch {
-                        runLocalMomentExtractor(uri)
+                        runLocalMedia3Reels(uri, clipSec, hookText, vertical916)
                     }
                 } else {
                     stopSelfForeground()
@@ -99,59 +115,63 @@ class ClipForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun runYouTubeMomentPlanner(url: String) {
+    private suspend fun runYouTubeHypeMoments(url: String, clipSec: Int, hookText: String) {
         setRunningState(true)
         clearSavedClips()
         try {
-            publishStatus("Analyzing YouTube link & detecting 5 moments...")
             val apiKey = getLockedGeminiKey()
-            val defaultDuration = 7200
-            val moments = if (apiKey != null) {
-                detectMomentsWithGeminiMetadata(apiKey, url, defaultDuration)
-                    ?: pickFallbackFiveMoments(defaultDuration)
-            } else {
-                pickFallbackFiveMoments(defaultDuration)
+            if (apiKey == null) {
+                publishStatus("Gemini API key locked nahi hai. Settings mein key daal kar Lock Key dabayein.")
+                return
+            }
+
+            publishStatus("Gemini AI se 5 GTA 6 hype moments (${clipSec}s) detect ho rahe hain...")
+            val aiMoments = detectMomentsWithGeminiMetadata(apiKey, url, 7200, clipSec)
+            if (aiMoments.isNullOrEmpty()) {
+                publishStatus("Gemini AI ne moments return nahi kiye (API key/quota check karein).")
+                return
             }
 
             val workDir = File(cacheDir, "clips_work").apply { mkdirs() }
+            val infoFile = File(workDir, "yt_hype_plan.txt")
+            val sb = StringBuilder("Hook: $hookText\nYouTube URL: $url\nClip Length: ${clipSec}s\n\n5 Detected Hype Moments:\n")
+            aiMoments.forEachIndexed { idx, (s, e) ->
+                sb.append("Clip ${idx + 1}: ${formatTime(s)} -> ${formatTime(e)}\n")
+            }
+            infoFile.writeText(sb.toString())
+
             val savedList = JSONArray()
-
-            moments.forEachIndexed { idx, (startSec, endSec) ->
-                val clipNum = idx + 1
-                val cardFile = File(workDir, "yt_moment_${clipNum}_${startSec}_${endSec}.jpg")
-                renderMomentCardBitmap(
-                    title = "GTA 6 YT Moment #$clipNum (${formatTime(startSec)} - ${formatTime(endSec)})",
-                    subtitle = "720p 30fps • Top/Bottom Blur Layout Ready • Source: $url",
-                    baseFrame = null,
-                    outFile = cardFile
-                )
-
+            aiMoments.forEachIndexed { idx, (startSec, endSec) ->
                 savedList.put(
                     JSONObject()
-                        .put("index", clipNum)
+                        .put("index", idx + 1)
                         .put("startSec", startSec)
                         .put("endSec", endSec)
-                        .put("path", cardFile.absolutePath)
+                        .put("hook", hookText)
+                        .put("path", infoFile.absolutePath)
                 )
-                clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
-                sendProgressBroadcast()
-                publishStatus("Background YT Moment [$clipNum/5] ready: ${formatTime(startSec)} -> ${formatTime(endSec)}")
             }
-
-            publishStatus("Done! ${savedList.length()} YouTube moment cards generated in background.")
+            clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
+            sendProgressBroadcast()
+            publishStatus("Gemini AI ne 5 hype moments (${clipSec}s) nikaal liye! Local video select karke MP4 reels banayein.")
         } catch (e: Exception) {
-            publishStatus("Background YT Error: ${e.message}")
+            publishStatus("AI Error: ${e.message}")
         } finally {
             setRunningState(false)
             stopSelfForeground()
         }
     }
 
-    private suspend fun runLocalMomentExtractor(uri: Uri) {
+    private suspend fun runLocalMedia3Reels(
+        uri: Uri,
+        clipSec: Int,
+        hookText: String,
+        vertical916: Boolean
+    ) {
         setRunningState(true)
         clearSavedClips()
         try {
-            publishStatus("Reading local video & extracting frames...")
+            publishStatus("Copying local video for Media3 9:16 clipping...")
             val workDir = File(cacheDir, "clips_work").apply { mkdirs() }
             val inputFile = File(workDir, "source_local_video.mp4")
             contentResolver.openInputStream(uri)?.use { input ->
@@ -159,7 +179,7 @@ class ClipForegroundService : Service() {
                     input.copyTo(output)
                 }
             } ?: run {
-                publishStatus("Failed to read selected local video.")
+                publishStatus("Local video open nahi ho paayi.")
                 return
             }
 
@@ -169,101 +189,130 @@ class ClipForegroundService : Service() {
             val totalDuration = (durationMs / 1000L).toInt()
             if (totalDuration <= 0) {
                 retriever.release()
-                publishStatus("Invalid local video duration.")
+                publishStatus("Local video duration read nahi ho paayi.")
                 return
             }
 
             val apiKey = getLockedGeminiKey()
+            var usedAi = false
             val moments = if (apiKey != null) {
-                publishStatus("Detecting 5 moments via Gemini API...")
-                detectMomentsFromFramesWithGemini(apiKey, retriever, totalDuration)
-                    ?: pickFallbackFiveMoments(totalDuration)
+                publishStatus("Gemini AI video frames analyze karke 5 hype moments dhoondh raha hai...")
+                val aiRes = detectMomentsFromFramesWithGemini(apiKey, retriever, totalDuration, clipSec)
+                if (!aiRes.isNullOrEmpty()) {
+                    usedAi = true
+                    aiRes
+                } else {
+                    pickFallbackFiveMoments(totalDuration, clipSec)
+                }
             } else {
-                pickFallbackFiveMoments(totalDuration)
+                pickFallbackFiveMoments(totalDuration, clipSec)
             }
+            retriever.release()
 
+            val modeTag = if (usedAi) "Gemini AI" else "Auto Slots"
             val savedList = JSONArray()
 
             moments.forEachIndexed { idx, (startSec, endSec) ->
                 val clipNum = idx + 1
-                publishStatus("Background Local [$clipNum/5]: Capturing ${formatTime(startSec)} -> ${formatTime(endSec)}...")
-                val frame = retriever.getFrameAtTime(startSec * 1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                val outFile = File(workDir, "local_moment_${clipNum}_${startSec}_${endSec}.jpg")
+                val outMp4 = File(workDir, "gta6_reel_${clipNum}_${startSec}_${endSec}.mp4")
+                if (outMp4.exists()) outMp4.delete()
 
-                renderMomentCardBitmap(
-                    title = "Clip #$clipNum (${endSec - startSec}s) • ${formatShortRange(startSec, endSec)}",
-                    subtitle = "720x1280 30fps • Top & Bottom Blur Frame",
-                    baseFrame = frame,
-                    outFile = outFile
+                publishStatus("[$modeTag] Rendering MP4 [$clipNum/5] (${formatShortRange(startSec, endSec)}) • Hook: $hookText")
+
+                val exported = renderSegmentWithMedia3(
+                    inputUri = Uri.fromFile(inputFile),
+                    outputFile = outMp4,
+                    startMs = startSec * 1000L,
+                    endMs = endSec * 1000L,
+                    vertical916 = vertical916
                 )
 
-                if (outFile.exists() && outFile.length() > 0) {
+                if (exported && outMp4.exists() && outMp4.length() > 0) {
                     savedList.put(
                         JSONObject()
                             .put("index", clipNum)
                             .put("startSec", startSec)
                             .put("endSec", endSec)
-                            .put("path", outFile.absolutePath)
+                            .put("hook", hookText)
+                            .put("path", outMp4.absolutePath)
                     )
                     clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
                     sendProgressBroadcast()
+                } else {
+                    publishStatus("Clip $clipNum/5 Media3 export failed.")
                 }
             }
 
-            retriever.release()
-            publishStatus("Finished in background! ${savedList.length()} local moment previews ready.")
+            publishStatus("Done ($modeTag)! ${savedList.length()} real MP4 clips ready to download.")
         } catch (e: Exception) {
-            publishStatus("Background Local Error: ${e.message}")
+            publishStatus("Media3 Clip Error: ${e.message}")
         } finally {
             setRunningState(false)
             stopSelfForeground()
         }
     }
 
-    private fun renderMomentCardBitmap(
-        title: String,
-        subtitle: String,
-        baseFrame: Bitmap?,
-        outFile: File
-    ) {
-        val width = 720
-        val height = 1280
-        val canvasBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(canvasBitmap)
+    private suspend fun renderSegmentWithMedia3(
+        inputUri: Uri,
+        outputFile: File,
+        startMs: Long,
+        endMs: Long,
+        vertical916: Boolean
+    ): Boolean = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { cont ->
+            try {
+                val mediaItem = MediaItem.Builder()
+                    .setUri(inputUri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(startMs)
+                            .setEndPositionMs(endMs)
+                            .build()
+                    )
+                    .build()
 
-        // Top & Bottom blurred-style ambient bands
-        val topPaint = Paint().apply { color = Color.parseColor("#1E293B") }
-        val botPaint = Paint().apply { color = Color.parseColor("#0F172A") }
-        canvas.drawRect(0f, 0f, width.toFloat(), 300f, topPaint)
-        canvas.drawRect(0f, 980f, width.toFloat(), height.toFloat(), botPaint)
+                val videoEffects = mutableListOf<Effect>()
+                if (vertical916) {
+                    videoEffects.add(
+                        Presentation.createForWidthAndHeight(
+                            720,
+                            1280,
+                            Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                        )
+                    )
+                }
 
-        // Center 16:9 area (720x680)
-        if (baseFrame != null) {
-            val scaledMid = Bitmap.createScaledBitmap(baseFrame, width, 680, true)
-            canvas.drawBitmap(scaledMid, 0f, 300f, null)
-            scaledMid.recycle()
-        } else {
-            val midPaint = Paint().apply { color = Color.parseColor("#172554") }
-            canvas.drawRect(0f, 300f, width.toFloat(), 980f, midPaint)
+                val editedItem = EditedMediaItem.Builder(mediaItem)
+                    .setEffects(Effects(emptyList(), videoEffects))
+                    .build()
+
+                val transformer = Transformer.Builder(applicationContext)
+                    .setVideoMimeType("video/avc")
+                    .setAudioMimeType("audio/mp4a-latm")
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            if (cont.isActive) cont.resume(true)
+                        }
+
+                        override fun onError(
+                            composition: Composition,
+                            exportResult: ExportResult,
+                            exportException: ExportException
+                        ) {
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    })
+                    .build()
+
+                cont.invokeOnCancellation {
+                    transformer.cancel()
+                }
+
+                transformer.start(editedItem, outputFile.absolutePath)
+            } catch (_: Exception) {
+                if (cont.isActive) cont.resume(false)
+            }
         }
-
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 26f
-        }
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#38BDF8")
-            textSize = 20f
-        }
-
-        canvas.drawText(title.take(44), 24f, 80f, textPaint)
-        canvas.drawText(subtitle.take(52), 24f, 120f, subPaint)
-        canvas.drawText(title.take(44), 24f, 1050f, textPaint)
-
-        FileOutputStream(outFile).use { fos ->
-            canvasBitmap.compress(Bitmap.CompressFormat.JPEG, 85, fos)
-        }
-        canvasBitmap.recycle()
     }
 
     private fun getLockedGeminiKey(): String? {
@@ -275,14 +324,15 @@ class ClipForegroundService : Service() {
     private fun detectMomentsWithGeminiMetadata(
         apiKey: String,
         titleOrUrl: String,
-        durationSec: Int
+        durationSec: Int,
+        clipSec: Int
     ): List<Pair<Int, Int>>? {
         return try {
             val prompt =
                 "Source: '$titleOrUrl'. Assumed duration: $durationSec seconds. " +
-                    "Return ONLY a JSON array of 5 objects with integer 'start_sec' (each 30s long, within 0..${max(0, durationSec - 30)}) " +
-                    "representing engaging action/highlight moments. Example: [{\"start_sec\":120}]"
-            callGeminiForStartSeconds(apiKey, prompt, emptyList(), durationSec)
+                    "Return ONLY a JSON array of 5 objects with integer 'start_sec' (each ${clipSec}s long, within 0..${max(0, durationSec - clipSec)}) " +
+                    "representing high-hype action moments. Example: [{\"start_sec\":120}]"
+            callGeminiForStartSeconds(apiKey, prompt, emptyList(), durationSec, clipSec)
         } catch (_: Exception) {
             null
         }
@@ -291,7 +341,8 @@ class ClipForegroundService : Service() {
     private fun detectMomentsFromFramesWithGemini(
         apiKey: String,
         retriever: MediaMetadataRetriever,
-        durationSec: Int
+        durationSec: Int,
+        clipSec: Int
     ): List<Pair<Int, Int>>? {
         return try {
             val sampleCount = 6
@@ -311,10 +362,10 @@ class ClipForegroundService : Service() {
             val sampleListText = framesBase64.joinToString(", ") { "${it.first}s" }
             val prompt =
                 "Sampled frames are from seconds: [$sampleListText] out of $durationSec seconds total. " +
-                    "Pick 5 start_sec values (each a 30s clip within 0..${max(0, durationSec - 30)}) for the most action-packed/noteworthy moments. " +
+                    "Pick 5 start_sec values (each a ${clipSec}s clip within 0..${max(0, durationSec - clipSec)}) for the most action-packed hype moments. " +
                     "Return ONLY a JSON array like [{\"start_sec\":45}]."
 
-            callGeminiForStartSeconds(apiKey, prompt, framesBase64.map { it.second }, durationSec)
+            callGeminiForStartSeconds(apiKey, prompt, framesBase64.map { it.second }, durationSec, clipSec)
         } catch (_: Exception) {
             null
         }
@@ -324,7 +375,8 @@ class ClipForegroundService : Service() {
         apiKey: String,
         prompt: String,
         jpegBase64List: List<String>,
-        totalDuration: Int
+        totalDuration: Int,
+        clipSec: Int
     ): List<Pair<Int, Int>>? {
         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
         val parts = JSONArray().apply {
@@ -377,15 +429,14 @@ class ClipForegroundService : Service() {
         if (startIdx == -1 || endIdx <= startIdx) return null
 
         val arr = JSONArray(cleanJson.substring(startIdx, endIdx + 1))
-        val clipLen = 30
         val result = mutableListOf<Pair<Int, Int>>()
 
         for (i in 0 until min(5, arr.length())) {
             val obj = arr.optJSONObject(i) ?: continue
             val rawStart = obj.optInt("start_sec", -1)
             if (rawStart >= 0) {
-                val start = min(rawStart, max(0, totalDuration - clipLen))
-                val end = min(totalDuration, start + clipLen)
+                val start = min(rawStart, max(0, totalDuration - clipSec))
+                val end = min(totalDuration, start + clipSec)
                 result.add(start to end)
             }
         }
@@ -393,21 +444,20 @@ class ClipForegroundService : Service() {
         return if (result.isNotEmpty()) result else null
     }
 
-    private fun pickFallbackFiveMoments(durationSec: Int): List<Pair<Int, Int>> {
-        val clipLen = 30
-        if (durationSec <= clipLen) {
+    private fun pickFallbackFiveMoments(durationSec: Int, clipSec: Int): List<Pair<Int, Int>> {
+        if (durationSec <= clipSec) {
             return listOf(0 to durationSec)
         }
         val margin = min(30, durationSec / 10)
         val safeStart = margin
-        val safeEnd = max(safeStart + clipLen, durationSec - margin)
-        val usableSpan = max(clipLen, safeEnd - safeStart - clipLen)
+        val safeEnd = max(safeStart + clipSec, durationSec - margin)
+        val usableSpan = max(clipSec, safeEnd - safeStart - clipSec)
 
         return (0 until 5).map { i ->
             val fraction = (i + 0.5) / 5.0
             val start = safeStart + (usableSpan * fraction).toInt()
-            val clampedStart = min(start, max(0, durationSec - clipLen))
-            val clampedEnd = min(durationSec, clampedStart + clipLen)
+            val clampedStart = min(start, max(0, durationSec - clipSec))
+            val clampedEnd = min(durationSec, clampedStart + clipSec)
             clampedStart to clampedEnd
         }
     }
@@ -445,7 +495,7 @@ class ClipForegroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("GTA 6 Clip Studio")
+            .setContentTitle("GTA 6 Reels Studio")
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setSmallIcon(android.R.drawable.ic_media_play)
