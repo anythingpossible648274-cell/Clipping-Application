@@ -34,6 +34,7 @@ data class GeneratedClip(
     val index: Int,
     val startSec: Int,
     val endSec: Int,
+    val hookText: String,
     val file: File
 )
 
@@ -44,6 +45,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSelectedVideo: TextView
     private lateinit var tvApiLockStatus: TextView
     private lateinit var etGeminiApiKey: EditText
+    private lateinit var etHookHeader: EditText
+    private lateinit var rgClipDuration: RadioGroup
+    private lateinit var cbVertical916: CheckBox
     private lateinit var settingsPanel: LinearLayout
     private lateinit var webviewContainer: LinearLayout
     private lateinit var webView: WebView
@@ -65,7 +69,7 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) {
                 selectedLocalVideoUri = uri
                 tvSelectedVideo.text = "Selected: ${uri.lastPathSegment ?: uri}"
-                log("Local video selected. Tap to start background clipping.")
+                log("Local video selected. Tap 'Cut 5 Viral MP4 Clips'.")
             } else {
                 log("No video selected.")
             }
@@ -89,6 +93,9 @@ class MainActivity : AppCompatActivity() {
         tvSelectedVideo = findViewById(R.id.tvSelectedVideo)
         tvApiLockStatus = findViewById(R.id.tvApiLockStatus)
         etGeminiApiKey = findViewById(R.id.etGeminiApiKey)
+        etHookHeader = findViewById(R.id.etHookHeader)
+        rgClipDuration = findViewById(R.id.rgClipDuration)
+        cbVertical916 = findViewById(R.id.cbVertical916)
         settingsPanel = findViewById(R.id.settingsPanel)
         webviewContainer = findViewById(R.id.webviewContainer)
         webView = findViewById(R.id.webView)
@@ -97,6 +104,8 @@ class MainActivity : AppCompatActivity() {
         val btnToggleSettings = findViewById<Button>(R.id.btnToggleSettings)
         val btnLockApiKey = findViewById<Button>(R.id.btnLockApiKey)
         val btnUnlockApiKey = findViewById<Button>(R.id.btnUnlockApiKey)
+        val btnHookWaitForIt = findViewById<Button>(R.id.btnHookWaitForIt)
+        val btnHookInsane = findViewById<Button>(R.id.btnHookInsane)
         val btnYoutubeLogin = findViewById<Button>(R.id.btnYoutubeLogin)
         val btnDoneLogin = findViewById<Button>(R.id.btnDoneLogin)
         val btnAnalyzeAndClip = findViewById<Button>(R.id.btnAnalyzeAndClip)
@@ -132,6 +141,14 @@ class MainActivity : AppCompatActivity() {
             applyLockUiState(isLocked = false, key = savedKey)
         }
 
+        btnHookWaitForIt.setOnClickListener {
+            etHookHeader.setText("WAIT FOR IT!")
+        }
+
+        btnHookInsane.setOnClickListener {
+            etHookHeader.setText("GTA 6 INSANE!")
+        }
+
         clipAdapter = ClipAdapter(generatedClips) { clip ->
             saveClipToPublicDownloads(clip)
         }
@@ -158,10 +175,10 @@ class MainActivity : AppCompatActivity() {
         btnAnalyzeAndClip.setOnClickListener {
             val url = etUrl.text.toString().trim()
             if (url.isEmpty()) {
-                Toast.makeText(this, "Ended livestream ka YouTube link daalein", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "YouTube video/stream link daalein", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            startBackgroundYouTubeClipping(url)
+            startBackgroundYouTubeMoments(url)
         }
 
         btnPickLocalVideo.setOnClickListener {
@@ -174,7 +191,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Pehle phone se koi video select karein", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            startBackgroundLocalClipping(uri)
+            startBackgroundLocalMedia3(uri)
         }
 
         syncStateFromServicePrefs()
@@ -200,30 +217,48 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    private fun startBackgroundYouTubeClipping(url: String) {
+    private fun getSelectedClipSeconds(): Int {
+        return when (rgClipDuration.checkedRadioButtonId) {
+            R.id.rb20s -> 20
+            R.id.rb60s -> 60
+            else -> 30
+        }
+    }
+
+    private fun getHookHeaderText(): String {
+        return etHookHeader.text.toString().trim().ifEmpty { "WAIT FOR IT!" }
+    }
+
+    private fun startBackgroundYouTubeMoments(url: String) {
         val intent = Intent(this, ClipForegroundService::class.java).apply {
             action = ClipForegroundService.ACTION_START_YOUTUBE
             putExtra(ClipForegroundService.EXTRA_YT_URL, url)
+            putExtra(ClipForegroundService.EXTRA_CLIP_SEC, getSelectedClipSeconds())
+            putExtra(ClipForegroundService.EXTRA_HOOK_TEXT, getHookHeaderText())
+            putExtra(ClipForegroundService.EXTRA_VERTICAL_916, cbVertical916.isChecked)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
         } else {
             startService(intent)
         }
-        Toast.makeText(this, "Background clipping shuru! App close/background kar sakte hain.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "AI hype moment finder background mein chal raha hai!", Toast.LENGTH_LONG).show()
     }
 
-    private fun startBackgroundLocalClipping(uri: Uri) {
+    private fun startBackgroundLocalMedia3(uri: Uri) {
         val intent = Intent(this, ClipForegroundService::class.java).apply {
             action = ClipForegroundService.ACTION_START_LOCAL
             putExtra(ClipForegroundService.EXTRA_LOCAL_URI, uri.toString())
+            putExtra(ClipForegroundService.EXTRA_CLIP_SEC, getSelectedClipSeconds())
+            putExtra(ClipForegroundService.EXTRA_HOOK_TEXT, getHookHeaderText())
+            putExtra(ClipForegroundService.EXTRA_VERTICAL_916, cbVertical916.isChecked)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
         } else {
             startService(intent)
         }
-        Toast.makeText(this, "Background local clipping shuru!", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Media3 9:16 MP4 clipping background mein shuru!", Toast.LENGTH_LONG).show()
     }
 
     private fun syncStateFromServicePrefs() {
@@ -245,6 +280,7 @@ class MainActivity : AppCompatActivity() {
                         index = obj.optInt("index", i + 1),
                         startSec = obj.optInt("startSec", 0),
                         endSec = obj.optInt("endSec", 30),
+                        hookText = obj.optString("hook", "WAIT FOR IT!"),
                         file = f
                     )
                 )
@@ -323,14 +359,14 @@ class MainActivity : AppCompatActivity() {
         cookieFile = file
         tvLoginStatus.text = "YouTube Status: Account Synced"
         tvLoginStatus.setTextColor(0xFF4ADE80.toInt())
-        log("Cookies saved locally for background YouTube clipping.")
+        log("Cookies saved locally.")
     }
 
     private fun saveClipToPublicDownloads(clip: GeneratedClip) {
         try {
-            val ext = if (clip.file.extension.equals("jpg", ignoreCase = true)) "jpg" else "mp4"
-            val mime = if (ext == "jpg") "image/jpeg" else "video/mp4"
-            val displayName = "GTA6_Clip_${clip.index}_${formatTime(clip.startSec).replace(":", "-")}.$ext"
+            val ext = clip.file.extension.lowercase(Locale.US).ifEmpty { "mp4" }
+            val mime = if (ext == "txt") "text/plain" else "video/mp4"
+            val displayName = "GTA6_Reel_${clip.index}_${formatTime(clip.startSec).replace(":", "-")}.$ext"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, displayName)
@@ -388,8 +424,8 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: ClipViewHolder, position: Int) {
             val clip = items[position]
             val dur = clip.endSec - clip.startSec
-            holder.tvTitle.text = "Moment ${clip.index} (${dur}s) • ${formatRange(clip.startSec, clip.endSec)}"
-            holder.tvMeta.text = "720p 30fps • Top/Bottom Layout • ${maxOf(1L, clip.file.length() / 1024)} KB"
+            holder.tvTitle.text = "Reel ${clip.index} (${dur}s) • ${formatRange(clip.startSec, clip.endSec)}"
+            holder.tvMeta.text = "Hook: ${clip.hookText} • ${maxOf(1L, clip.file.length() / 1024)} KB"
             holder.btnDownload.setOnClickListener { onDownload(clip) }
         }
 
