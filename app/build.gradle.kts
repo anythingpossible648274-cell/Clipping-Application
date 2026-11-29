@@ -47,6 +47,6 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
-    implementation("com.github.junkfood02.youtubedl-android:library:0.17.2")
-    implementation("com.github.junkfood02.youtubedl-android:ffmpeg:0.17.2")
+        implementation("com.github.junkfood02.youtubedl-android:library:0.17.0")
+    implementation("com.github.junkfood02.youtubedl-android:ffmpeg:0.17.0")
 }
