@@ -17,9 +17,9 @@ val args = listOf(
     outFile.absolutePath
 )
 
-val response: FFmpegExecuteResponse = FFmpeg.getInstance().execute(args)
+FFmpeg.getInstance().execute(args)
 
-if (response.returnCode == 0 && outFile.exists() && outFile.length() > 0) {
+if (outFile.exists() && outFile.length() > 0) {
     savedList.put(
         JSONObject()
             .put("index", clipNum)
@@ -30,5 +30,5 @@ if (response.returnCode == 0 && outFile.exists() && outFile.length() > 0) {
     clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
     sendProgressBroadcast()
 } else {
-    publishStatus("Background Local $clipNum/5 failed (code ${response.returnCode}).")
+    publishStatus("Background Local $clipNum/5 did not produce output.")
 }
