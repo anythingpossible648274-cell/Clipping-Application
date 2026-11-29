@@ -11,8 +11,8 @@ android {
         applicationId = "com.naahnotmedude.gta6clipper"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 4
+        versionName = "4.0"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
@@ -32,11 +32,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-        }
-    }
 }
 
 dependencies {
@@ -46,7 +41,4 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
-
-        implementation("com.github.junkfood02.youtubedl-android:library:0.17.0")
-    implementation("com.github.junkfood02.youtubedl-android:ffmpeg:0.17.0")
 }
