@@ -24,6 +24,9 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import com.yausername.ffmpeg.FFmpeg
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -89,7 +92,7 @@ class ClipForegroundService : Service() {
                 if (url.isNotEmpty()) {
                     currentJob?.cancel()
                     currentJob = serviceScope.launch {
-                        runYouTubeHypeMoments(url, clipSec, hookText)
+                        runYouTubeToMedia3Reels(url, clipSec, hookText, vertical916)
                     }
                 } else {
                     stopSelfForeground()
@@ -115,47 +118,62 @@ class ClipForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun runYouTubeHypeMoments(url: String, clipSec: Int, hookText: String) {
+    private suspend fun runYouTubeToMedia3Reels(
+        url: String,
+        clipSec: Int,
+        hookText: String,
+        vertical916: Boolean
+    ) {
         setRunningState(true)
         clearSavedClips()
         try {
-            val apiKey = getLockedGeminiKey()
-            if (apiKey == null) {
-                publishStatus("Gemini API key locked nahi hai. Settings mein key daal kar Lock Key dabayein.")
-                return
-            }
+            publishStatus("Initializing YoutubeDL engine...")
+            YoutubeDL.getInstance().init(applicationContext)
+            FFmpeg.getInstance().init(applicationContext)
 
-            publishStatus("Gemini AI se 5 GTA 6 hype moments (${clipSec}s) detect ho rahe hain...")
-            val aiMoments = detectMomentsWithGeminiMetadata(apiKey, url, 7200, clipSec)
-            if (aiMoments.isNullOrEmpty()) {
-                publishStatus("Gemini AI ne moments return nahi kiye (API key/quota check karein).")
-                return
+            try {
+                publishStatus("Updating yt-dlp binary...")
+                YoutubeDL.getInstance().updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel.NIGHTLY)
+            } catch (_: Exception) {
+                // Continue with bundled binary if update check fails
             }
 
             val workDir = File(cacheDir, "clips_work").apply { mkdirs() }
-            val infoFile = File(workDir, "yt_hype_plan.txt")
-            val sb = StringBuilder("Hook: $hookText\nYouTube URL: $url\nClip Length: ${clipSec}s\n\n5 Detected Hype Moments:\n")
-            aiMoments.forEachIndexed { idx, (s, e) ->
-                sb.append("Clip ${idx + 1}: ${formatTime(s)} -> ${formatTime(e)}\n")
-            }
-            infoFile.writeText(sb.toString())
+            val downloadedFile = File(workDir, "yt_downloaded_source.mp4")
+            if (downloadedFile.exists()) downloadedFile.delete()
 
-            val savedList = JSONArray()
-            aiMoments.forEachIndexed { idx, (startSec, endSec) ->
-                savedList.put(
-                    JSONObject()
-                        .put("index", idx + 1)
-                        .put("startSec", startSec)
-                        .put("endSec", endSec)
-                        .put("hook", hookText)
-                        .put("path", infoFile.absolutePath)
-                )
+            val cookieFile = File(filesDir, "yt_cookies.txt")
+            val req = YoutubeDLRequest(url).apply {
+                addOption("-f", "best[height<=720][ext=mp4]/best[ext=mp4]/best")
+                addOption("--no-playlist")
+                addOption("-o", downloadedFile.absolutePath)
+                if (cookieFile.exists() && cookieFile.length() > 0) {
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
             }
-            clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
-            sendProgressBroadcast()
-            publishStatus("Gemini AI ne 5 hype moments (${clipSec}s) nikaal liye! Local video select karke MP4 reels banayein.")
+
+            publishStatus("Downloading YouTube video in background...")
+            YoutubeDL.getInstance().execute(req) { progress, _, line ->
+                if (progress >= 0) {
+                    publishStatus("YT Download [${progress.toInt()}%]: $line")
+                }
+            }
+
+            if (!downloadedFile.exists() || downloadedFile.length() == 0L) {
+                publishStatus("YouTube video download fail hua. Account sign-in ya video URL check karein.")
+                return
+            }
+
+            processSourceFileWithGeminiAndMedia3(
+                sourceFile = downloadedFile,
+                workDir = workDir,
+                clipSec = clipSec,
+                hookText = hookText,
+                vertical916 = vertical916,
+                sourceTag = "YT"
+            )
         } catch (e: Exception) {
-            publishStatus("AI Error: ${e.message}")
+            publishStatus("YouTube Clip Error: ${e.message}")
         } finally {
             setRunningState(false)
             stopSelfForeground()
@@ -183,73 +201,91 @@ class ClipForegroundService : Service() {
                 return
             }
 
-            val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(inputFile.absolutePath)
-            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            val totalDuration = (durationMs / 1000L).toInt()
-            if (totalDuration <= 0) {
-                retriever.release()
-                publishStatus("Local video duration read nahi ho paayi.")
-                return
-            }
-
-            val apiKey = getLockedGeminiKey()
-            var usedAi = false
-            val moments = if (apiKey != null) {
-                publishStatus("Gemini AI video frames analyze karke 5 hype moments dhoondh raha hai...")
-                val aiRes = detectMomentsFromFramesWithGemini(apiKey, retriever, totalDuration, clipSec)
-                if (!aiRes.isNullOrEmpty()) {
-                    usedAi = true
-                    aiRes
-                } else {
-                    pickFallbackFiveMoments(totalDuration, clipSec)
-                }
-            } else {
-                pickFallbackFiveMoments(totalDuration, clipSec)
-            }
-            retriever.release()
-
-            val modeTag = if (usedAi) "Gemini AI" else "Auto Slots"
-            val savedList = JSONArray()
-
-            moments.forEachIndexed { idx, (startSec, endSec) ->
-                val clipNum = idx + 1
-                val outMp4 = File(workDir, "gta6_reel_${clipNum}_${startSec}_${endSec}.mp4")
-                if (outMp4.exists()) outMp4.delete()
-
-                publishStatus("[$modeTag] Rendering MP4 [$clipNum/5] (${formatShortRange(startSec, endSec)}) • Hook: $hookText")
-
-                val exported = renderSegmentWithMedia3(
-                    inputUri = Uri.fromFile(inputFile),
-                    outputFile = outMp4,
-                    startMs = startSec * 1000L,
-                    endMs = endSec * 1000L,
-                    vertical916 = vertical916
-                )
-
-                if (exported && outMp4.exists() && outMp4.length() > 0) {
-                    savedList.put(
-                        JSONObject()
-                            .put("index", clipNum)
-                            .put("startSec", startSec)
-                            .put("endSec", endSec)
-                            .put("hook", hookText)
-                            .put("path", outMp4.absolutePath)
-                    )
-                    clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
-                    sendProgressBroadcast()
-                } else {
-                    publishStatus("Clip $clipNum/5 Media3 export failed.")
-                }
-            }
-
-            publishStatus("Done ($modeTag)! ${savedList.length()} real MP4 clips ready to download.")
+            processSourceFileWithGeminiAndMedia3(
+                sourceFile = inputFile,
+                workDir = workDir,
+                clipSec = clipSec,
+                hookText = hookText,
+                vertical916 = vertical916,
+                sourceTag = "Local"
+            )
         } catch (e: Exception) {
             publishStatus("Media3 Clip Error: ${e.message}")
         } finally {
             setRunningState(false)
             stopSelfForeground()
         }
+    }
+
+    private suspend fun processSourceFileWithGeminiAndMedia3(
+        sourceFile: File,
+        workDir: File,
+        clipSec: Int,
+        hookText: String,
+        vertical916: Boolean,
+        sourceTag: String
+    ) {
+        val retriever = MediaMetadataRetriever()
+        retriever.setDataSource(sourceFile.absolutePath)
+        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        val totalDuration = (durationMs / 1000L).toInt()
+        if (totalDuration <= 0) {
+            retriever.release()
+            publishStatus("Video duration read nahi ho paayi.")
+            return
+        }
+
+        val apiKey = getLockedGeminiKey()
+        var usedAi = false
+        val moments = if (apiKey != null) {
+            publishStatus("Gemini AI frames analyze karke 5 hype moments dhoondh raha hai...")
+            val aiRes = detectMomentsFromFramesWithGemini(apiKey, retriever, totalDuration, clipSec)
+            if (!aiRes.isNullOrEmpty()) {
+                usedAi = true
+                aiRes
+            } else {
+                pickFallbackFiveMoments(totalDuration, clipSec)
+            }
+        } else {
+            pickFallbackFiveMoments(totalDuration, clipSec)
+        }
+        retriever.release()
+
+        val modeTag = if (usedAi) "Gemini AI" else "Auto Slots"
+        val savedList = JSONArray()
+
+        moments.forEachIndexed { idx, (startSec, endSec) ->
+            val clipNum = idx + 1
+            val outMp4 = File(workDir, "gta6_${sourceTag.lowercase(Locale.US)}_reel_${clipNum}_${startSec}_${endSec}.mp4")
+            if (outMp4.exists()) outMp4.delete()
+
+            publishStatus("[$sourceTag • $modeTag] Rendering MP4 [$clipNum/5] (${formatShortRange(startSec, endSec)}) • $hookText")
+
+            val exported = renderSegmentWithMedia3(
+                inputUri = Uri.fromFile(sourceFile),
+                outputFile = outMp4,
+                startMs = startSec * 1000L,
+                endMs = endSec * 1000L,
+                vertical916 = vertical916
+            )
+
+            if (exported && outMp4.exists() && outMp4.length() > 0) {
+                savedList.put(
+                    JSONObject()
+                        .put("index", clipNum)
+                        .put("startSec", startSec)
+                        .put("endSec", endSec)
+                        .put("hook", hookText)
+                        .put("path", outMp4.absolutePath)
+                )
+                clipPrefs.edit().putString(KEY_CLIPS_JSON, savedList.toString()).apply()
+                sendProgressBroadcast()
+            } else {
+                publishStatus("Clip $clipNum/5 Media3 export failed.")
+            }
+        }
+
+        publishStatus("Done ($sourceTag • $modeTag)! ${savedList.length()} MP4 clips ready.")
     }
 
     private suspend fun renderSegmentWithMedia3(
@@ -321,23 +357,6 @@ class ClipForegroundService : Service() {
         return if (isLocked && key.isNotEmpty()) key else null
     }
 
-    private fun detectMomentsWithGeminiMetadata(
-        apiKey: String,
-        titleOrUrl: String,
-        durationSec: Int,
-        clipSec: Int
-    ): List<Pair<Int, Int>>? {
-        return try {
-            val prompt =
-                "Source: '$titleOrUrl'. Assumed duration: $durationSec seconds. " +
-                    "Return ONLY a JSON array of 5 objects with integer 'start_sec' (each ${clipSec}s long, within 0..${max(0, durationSec - clipSec)}) " +
-                    "representing high-hype action moments. Example: [{\"start_sec\":120}]"
-            callGeminiForStartSeconds(apiKey, prompt, emptyList(), durationSec, clipSec)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     private fun detectMomentsFromFramesWithGemini(
         apiKey: String,
         retriever: MediaMetadataRetriever,
@@ -378,7 +397,8 @@ class ClipForegroundService : Service() {
         totalDuration: Int,
         clipSec: Int
     ): List<Pair<Int, Int>>? {
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+        val cleanKey = apiKey.trim()
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$cleanKey"
         val parts = JSONArray().apply {
             put(JSONObject().put("text", prompt))
             jpegBase64List.forEach { b64 ->
@@ -397,51 +417,75 @@ class ClipForegroundService : Service() {
             JSONArray().put(JSONObject().put("parts", parts))
         )
 
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            doOutput = true
-            connectTimeout = 20000
-            readTimeout = 25000
-        }
-
-        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-        if (conn.responseCode !in 200..299) {
-            conn.disconnect()
-            return null
-        }
-
-        val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-
-        val rawModelText = JSONObject(responseText)
-            .optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-            ?.optJSONObject(0)
-            ?.optString("text")
-            ?: return null
-
-        val cleanJson = rawModelText.replace("```json", "").replace("```", "").trim()
-        val startIdx = cleanJson.indexOf('[')
-        val endIdx = cleanJson.lastIndexOf(']')
-        if (startIdx == -1 || endIdx <= startIdx) return null
-
-        val arr = JSONArray(cleanJson.substring(startIdx, endIdx + 1))
-        val result = mutableListOf<Pair<Int, Int>>()
-
-        for (i in 0 until min(5, arr.length())) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val rawStart = obj.optInt("start_sec", -1)
-            if (rawStart >= 0) {
-                val start = min(rawStart, max(0, totalDuration - clipSec))
-                val end = min(totalDuration, start + clipSec)
-                result.add(start to end)
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                doOutput = true
+                connectTimeout = 20000
+                readTimeout = 25000
             }
-        }
 
-        return if (result.isNotEmpty()) result else null
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+
+            if (code !in 200..299) {
+                val errMsg = try {
+                    JSONObject(responseText).optJSONObject("error")?.optString("message")
+                } catch (_: Exception) {
+                    null
+                }
+                publishStatus("Gemini HTTP $code: ${errMsg ?: "Check API key or quota"}")
+                return null
+            }
+
+            val rawModelText = JSONObject(responseText)
+                .optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                ?: return null
+
+            val cleanJson = rawModelText.replace("```json", "").replace("```", "").trim()
+            val startIdx = cleanJson.indexOf('[')
+            val endIdx = cleanJson.lastIndexOf(']')
+            if (startIdx == -1 || endIdx <= startIdx) return null
+
+            val arr = JSONArray(cleanJson.substring(startIdx, endIdx + 1))
+            val result = mutableListOf<Pair<Int, Int>>()
+
+            for (i in 0 until min(5, arr.length())) {
+                val item = arr.opt(i)
+                val rawStart = when (item) {
+                    is JSONObject -> when {
+                        item.has("start_sec") -> item.optInt("start_sec", -1)
+                        item.has("start") -> item.optInt("start", -1)
+                        item.has("timestamp") -> item.optInt("timestamp", -1)
+                        else -> -1
+                    }
+                    is Int -> item
+                    is Number -> item.toInt()
+                    else -> -1
+                }
+
+                if (rawStart >= 0) {
+                    val start = min(rawStart, max(0, totalDuration - clipSec))
+                    val end = min(totalDuration, start + clipSec)
+                    result.add(start to end)
+                }
+            }
+
+            if (result.isEmpty()) null else result
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun pickFallbackFiveMoments(durationSec: Int, clipSec: Int): List<Pair<Int, Int>> {
@@ -533,13 +577,6 @@ class ClipForegroundService : Service() {
             stopForeground(true)
         }
         stopSelf()
-    }
-
-    private fun formatTime(seconds: Int): String {
-        val h = seconds / 3600
-        val m = (seconds % 3600) / 60
-        val s = seconds % 60
-        return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
     }
 
     private fun formatShortRange(start: Int, end: Int): String {
