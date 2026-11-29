@@ -182,7 +182,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "YouTube video/stream link daalein", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            startBackgroundYouTubeClipping(url)
+            startBackgroundYouTubeMoments(url)
         }
 
         btnPickLocalVideo.setOnClickListener {
@@ -224,6 +224,10 @@ class MainActivity : AppCompatActivity() {
     private fun showClipPreviewDialog(clip: GeneratedClip) {
         if (!clip.file.exists() || clip.file.length() == 0L) {
             Toast.makeText(this, "Clip file not found.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (clip.file.extension.equals("txt", ignoreCase = true)) {
+            Toast.makeText(this, "Yeh timestamp plan file hai—MP4 play karne ke liye Local Video cut karein.", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -285,7 +289,7 @@ class MainActivity : AppCompatActivity() {
         return etHookHeader.text.toString().trim().ifEmpty { "WAIT FOR IT!" }
     }
 
-    private fun startBackgroundYouTubeClipping(url: String) {
+    private fun startBackgroundYouTubeMoments(url: String) {
         val intent = Intent(this, ClipForegroundService::class.java).apply {
             action = ClipForegroundService.ACTION_START_YOUTUBE
             putExtra(ClipForegroundService.EXTRA_YT_URL, url)
@@ -298,7 +302,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             startService(intent)
         }
-        Toast.makeText(this, "YouTube download & 9:16 MP4 clipping background mein shuru!", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Gemini AI hype timestamps background mein nikal raha hai!", Toast.LENGTH_LONG).show()
     }
 
     private fun startBackgroundLocalMedia3(uri: Uri) {
@@ -420,11 +424,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveClipToPublicDownloads(clip: GeneratedClip) {
         try {
-            val displayName = "GTA6_Reel_${clip.index}_${formatTime(clip.startSec).replace(":", "-")}.mp4"
+            val ext = clip.file.extension.lowercase(Locale.US).ifEmpty { "mp4" }
+            val mime = if (ext == "txt") "text/plain" else "video/mp4"
+            val displayName = "GTA6_Reel_${clip.index}_${formatTime(clip.startSec).replace(":", "-")}.$ext"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-                    put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
                     put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/GTA6_Clips")
                 }
                 val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
